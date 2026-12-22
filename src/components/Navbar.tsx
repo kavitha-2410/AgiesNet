@@ -1,157 +1,209 @@
-import {useEffect, useState} from 'react';
-import {Menu, X} from 'lucide-react';
-import {BRAND_NAME, NAV_LINKS} from '../data/projectData';
-import type {NavigateFn, PageId} from '../types';
+import {useEffect, useRef, useState} from 'react';
+import {Link, useNavigate} from 'react-router-dom';
+import {
+  Bell,
+  ChevronDown,
+  LogOut,
+  Menu,
+  Settings,
+  Shield,
+  UserCheck,
+} from 'lucide-react';
+import {ROLES} from '../data/mockData';
+import {useAuth} from '../hooks/useAuth';
+import type {SecurityAlert} from '../types/cyber';
+import {SeverityBadge} from './AlertBadges';
 
 interface NavbarProps {
-  currentPage: PageId;
-  onNavigate: NavigateFn;
+  onOpenMobileMenu: () => void;
+  recentAlerts: SecurityAlert[];
 }
 
-export default function Navbar({currentPage, onNavigate}: NavbarProps) {
-  const [mobileOpen, setMobileOpen] = useState(false);
+export default function Navbar({onOpenMobileMenu, recentAlerts}: NavbarProps) {
+  const {user, logout} = useAuth();
+  const navigate = useNavigate();
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const notifRef = useRef<HTMLDivElement>(null);
+  const profileRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setMobileOpen(false);
+    const handleClickOutside = (e: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
+        setProfileOpen(false);
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setNotifOpen(false);
+        setProfileOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
   }, []);
 
-  const handleLinkClick = (event: React.MouseEvent<HTMLAnchorElement>, page: PageId) => {
-    event.preventDefault();
-    setMobileOpen(false);
-    onNavigate(page);
-  };
+  if (!user) return null;
+
+  const roleDef = ROLES[user.role];
+  const activeNewAlerts = recentAlerts.filter((a) => a.status === 'New');
 
   return (
-    <header className="sticky top-0 z-50 h-16 border-b hairline-divider bg-[#050914]/88 backdrop-blur-md">
-      <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-8 px-5 sm:px-8">
-        {/* Zone 1: Single-line brand wordmark */}
-        <a
-          href="#/"
-          onClick={(e) => handleLinkClick(e, 'home')}
-          className="inline-flex shrink-0 items-center gap-2.5 whitespace-nowrap font-display text-lg font-bold tracking-tight text-white transition-opacity hover:opacity-90"
+    <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b hairline-divider bg-[#070f24]/85 px-4 backdrop-blur-xl sm:px-6">
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={onOpenMobileMenu}
+          className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-blue-400/25 bg-[#0c1633] text-slate-200 transition-colors hover:border-cyan-400/50 hover:text-white lg:hidden"
+          aria-label="Open navigation sidebar"
         >
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 28 28"
-            className="h-6 w-6 shrink-0"
-            fill="none"
-          >
-            <defs>
-              <linearGradient id="brandShieldGrad" x1="2" y1="2" x2="26" y2="26" gradientUnits="userSpaceOnUse">
-                <stop stopColor="#60A5FA" />
-                <stop offset="0.52" stopColor="#6366F1" />
-                <stop offset="1" stopColor="#A78BFA" />
-              </linearGradient>
-            </defs>
-            <path
-              d="M14 2.5L23.5 6.8V13.6C23.5 19.3 19.45 23.75 14 25.5C8.55 23.75 4.5 19.3 4.5 13.6V6.8L14 2.5Z"
-              stroke="url(#brandShieldGrad)"
-              strokeWidth="1.75"
-              fill="rgba(79, 70, 229, 0.14)"
-            />
-            <path
-              d="M14 8.2L18.6 10.85V16.15L14 18.8L9.4 16.15V10.85L14 8.2Z"
-              stroke="url(#brandShieldGrad)"
-              strokeWidth="1.4"
-            />
-          </svg>
-          {BRAND_NAME}
-        </a>
+          <Menu className="h-5 w-5" />
+        </button>
 
-        {/* Zone 2: Clean single-line text navigation links */}
-        <nav aria-label="Primary" className="hidden items-center gap-7 lg:flex">
-          {NAV_LINKS.map((item) => {
-            const isActive = currentPage === item.id;
-            return (
-              <a
-                key={item.id}
-                href={item.href}
-                onClick={(e) => handleLinkClick(e, item.id)}
-                aria-current={isActive ? 'page' : undefined}
-                className={`relative whitespace-nowrap shrink-0 py-1 text-sm font-medium transition-colors duration-150 ${
-                  isActive ? 'text-white' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                {item.label}
-                <span
-                  aria-hidden="true"
-                  className={`absolute inset-x-0 -bottom-0.5 h-0.5 rounded-full bg-gradient-to-r from-blue-400 via-indigo-400 to-violet-400 transition-opacity duration-150 ${
-                    isActive ? 'opacity-100' : 'opacity-0'
-                  }`}
-                />
-              </a>
-            );
-          })}
-        </nav>
-
-        {/* Zone 3: Single primary action (desktop) / menu toggle (mobile) */}
-        <div className="flex shrink-0 items-center">
-          <a
-            href="#/contact"
-            onClick={(e) => handleLinkClick(e, 'contact')}
-            aria-current={currentPage === 'contact' ? 'page' : undefined}
-            className={`hidden whitespace-nowrap shrink-0 rounded-lg px-4 py-2 text-sm font-medium text-white lg:inline-flex ${
-              currentPage === 'contact'
-                ? 'bg-indigo-600/90 ring-1 ring-indigo-300/60'
-                : 'btn-primary-cyber'
-            }`}
-          >
-            Contact
-          </a>
-
-          <button
-            type="button"
-            onClick={() => setMobileOpen((prev) => !prev)}
-            aria-expanded={mobileOpen}
-            aria-controls="mobile-nav-drawer"
-            aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
-            className="inline-flex h-11 w-11 items-center justify-center rounded-lg border hairline-divider text-slate-200 transition-colors hover:border-indigo-400/50 hover:text-white lg:hidden"
-          >
-            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-          </button>
+        <div className="hidden sm:block">
+          <p className="text-xs font-medium text-slate-400">
+            AI Threat Engine: <span className="text-emerald-400">● Active &amp; Monitoring</span>
+          </p>
         </div>
       </div>
 
-      {/* Mobile navigation panel */}
-      {mobileOpen && (
-        <div
-          id="mobile-nav-drawer"
-          className="border-b hairline-divider bg-[#070d1d]/98 px-5 pb-6 pt-3 backdrop-blur-lg lg:hidden"
-        >
-          <nav aria-label="Mobile" className="flex flex-col">
-            {NAV_LINKS.map((item) => {
-              const isActive = currentPage === item.id;
-              return (
-                <a
-                  key={item.id}
-                  href={item.href}
-                  onClick={(e) => handleLinkClick(e, item.id)}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`flex min-h-11 items-center border-b hairline-divider text-base font-medium transition-colors ${
-                    isActive ? 'text-indigo-300' : 'text-slate-200 hover:text-white'
-                  }`}
+      <div className="flex items-center gap-3">
+        {/* Notifications dropdown */}
+        <div ref={notifRef} className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setNotifOpen((prev) => !prev);
+              setProfileOpen(false);
+            }}
+            aria-label="Toggle notifications"
+            className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-blue-400/25 bg-[#0c1633] text-slate-200 transition-colors hover:border-cyan-400/50 hover:text-white"
+          >
+            <Bell className="h-4.5 w-4.5" />
+            {activeNewAlerts.length > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white shadow">
+                {activeNewAlerts.length}
+              </span>
+            )}
+          </button>
+
+          {notifOpen && (
+            <div className="absolute right-0 mt-2 w-80 overflow-hidden rounded-2xl border border-blue-400/30 bg-[#0b142d]/98 shadow-2xl shadow-blue-950/80 backdrop-blur-xl animate-page-enter sm:w-96">
+              <div className="flex items-center justify-between border-b hairline-divider px-4 py-3">
+                <span className="font-display text-sm font-semibold text-white">
+                  Recent Threat Alerts
+                </span>
+                <Link
+                  to="/alerts"
+                  onClick={() => setNotifOpen(false)}
+                  className="text-xs font-semibold text-cyan-400 hover:text-cyan-300"
                 >
-                  {item.label}
-                </a>
-              );
-            })}
-            <a
-              href="#/contact"
-              onClick={(e) => handleLinkClick(e, 'contact')}
-              aria-current={currentPage === 'contact' ? 'page' : undefined}
-              className="btn-primary-cyber mt-4 inline-flex min-h-11 items-center justify-center rounded-lg px-5 py-2.5 text-sm font-medium text-white"
-            >
-              Contact
-            </a>
-          </nav>
+                  View All →
+                </Link>
+              </div>
+              <div className="max-h-72 divide-y divide-white/[0.06] overflow-y-auto">
+                {recentAlerts.slice(0, 4).map((alert) => (
+                  <Link
+                    key={alert.id}
+                    to="/alerts"
+                    onClick={() => setNotifOpen(false)}
+                    className="block px-4 py-3 transition-colors hover:bg-blue-500/10"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-white">{alert.title}</span>
+                      <SeverityBadge severity={alert.severity} />
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      {alert.domain} • {alert.timestamp}
+                    </p>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
-      )}
+
+        {/* Profile dropdown */}
+        <div ref={profileRef} className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setProfileOpen((prev) => !prev);
+              setNotifOpen(false);
+            }}
+            className="flex items-center gap-2.5 rounded-xl border border-blue-400/25 bg-[#0c1633] py-1.5 pl-2 pr-3 transition-colors hover:border-cyan-400/50"
+          >
+            <div
+              className={`flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br ${roleDef.badgeColor} text-xs font-bold text-white`}
+            >
+              {user.avatarInitials}
+            </div>
+            <div className="hidden text-left sm:block">
+              <p className="text-xs font-semibold leading-tight text-white">{user.name}</p>
+              <p className="text-[10px] leading-tight text-cyan-300">{roleDef.shortLabel}</p>
+            </div>
+            <ChevronDown className="h-4 w-4 text-slate-400" />
+          </button>
+
+          {profileOpen && (
+            <div className="absolute right-0 mt-2 w-64 overflow-hidden rounded-2xl border border-blue-400/30 bg-[#0b142d]/98 p-2 shadow-2xl shadow-blue-950/80 backdrop-blur-xl animate-page-enter">
+              <div className="mb-1.5 rounded-xl bg-white/[0.04] px-3 py-2.5">
+                <p className="text-sm font-semibold text-white">{user.name}</p>
+                <p className="truncate text-xs text-slate-400">{user.email}</p>
+                <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-cyan-300">
+                  <Shield className="h-3 w-3" /> {roleDef.label}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileOpen(false);
+                  navigate(roleDef.defaultRoute);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-200 hover:bg-white/[0.06]"
+              >
+                <UserCheck className="h-4 w-4 text-cyan-400" />
+                My Role Dashboard
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileOpen(false);
+                  navigate('/settings');
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-200 hover:bg-white/[0.06]"
+              >
+                <Settings className="h-4 w-4 text-indigo-400" />
+                Account Settings
+              </button>
+
+              <div className="my-1 border-t hairline-divider" />
+
+              <button
+                type="button"
+                onClick={async () => {
+                  setProfileOpen(false);
+                  await logout();
+                  navigate('/login');
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-rose-300 hover:bg-rose-500/15"
+              >
+                <LogOut className="h-4 w-4" />
+                Sign Out
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
     </header>
   );
 }
