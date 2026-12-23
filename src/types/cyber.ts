@@ -37,19 +37,6 @@ export interface AuthUser {
   department: string;
   avatarInitials: string;
   lastLogin: string;
-  mfaEnabled?: boolean;
-}
-
-export interface MfaChallengeResponse {
-  mfaRequired: boolean;
-  challengeId: string;
-  nonce: string;
-  email: string;
-  role: UserRole;
-  authenticatorName: string;
-  keyHandle: string;
-  expiresInSeconds: number;
-  message: string;
 }
 
 export interface XaiFeatureSignal {
@@ -219,7 +206,6 @@ export interface UserSettingsState {
     timezone: string;
   };
   security: {
-    twoFactorEnabled: boolean;
     biometricPrompt: boolean;
     sessionTimeoutMinutes: number;
     ipAllowlistEnabled: boolean;

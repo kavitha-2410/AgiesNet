@@ -83,7 +83,7 @@ export default function SettingsPage() {
     }
     setPasswordForm({current: '', next: '', confirm: ''});
     await persistSection(settings, 'security');
-    showToast('Security Settings Saved', 'Authentication & MFA preferences updated.', 'success');
+    showToast('Security Settings Saved', 'Authentication & access preferences updated.', 'success');
   };
 
   const handleRegenerateKey = () => {
@@ -271,7 +271,7 @@ export default function SettingsPage() {
               <div>
                 <h2 className="font-display text-xl font-bold text-white">Security Settings</h2>
                 <p className="text-xs text-slate-400">
-                  Manage password credentials, multi-factor verification &amp; session timeouts
+                  Manage password credentials, access controls &amp; session timeouts
                 </p>
               </div>
 
@@ -319,16 +319,6 @@ export default function SettingsPage() {
               </div>
 
               <div className="space-y-3">
-                {renderToggle(
-                  settings.security.twoFactorEnabled,
-                  () =>
-                    setSettings((p) => ({
-                      ...p,
-                      security: {...p.security, twoFactorEnabled: !p.security.twoFactorEnabled},
-                    })),
-                  'Hardware / Authenticator 2FA',
-                  'Require time-based OTP on every privileged domain login.',
-                )}
                 {renderToggle(
                   settings.security.ipAllowlistEnabled,
                   () =>

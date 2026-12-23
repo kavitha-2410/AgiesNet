@@ -9,9 +9,10 @@ import {
 import {PageHeader} from '../components/DashboardCards';
 import Dropdown from '../components/Dropdown';
 import DataTable, {type TableColumn} from '../components/Tables';
+import {appendDemoAuditLog, loadDemoAuditLogs} from '../data/demoData';
 import {
+  ROLES,
   getAlertsForDomains,
-  getAuditLogsForDomains,
   getDomainAnalyticsComparison,
   getRiskTrendForDomains,
   getThreatTypesForDomains,
@@ -21,22 +22,30 @@ import {useToast} from '../hooks/useToast';
 import {cyberApi} from '../services/api';
 import type {AuditLogEntry, SecurityAlert} from '../types/cyber';
 import {
-  downloadCsvReport,
+  downloadExcelReport,
   downloadTextReportAsPdfPreview,
 } from '../utils/exportUtils';
 
 type ReportTab = 'overview' | 'threats' | 'domains' | 'audit';
 
 export default function ReportsAnalyticsPage() {
-  const {isSuperAdmin, allowedDomains, primaryDomain} = useAuth();
+  const {user, isSuperAdmin, allowedDomains, primaryDomain} = useAuth();
   const {showToast} = useToast();
   const [activeTab, setActiveTab] = useState<ReportTab>('overview');
   const [dateRange, setDateRange] = useState('Last 30 Days');
+
+  const getScopedDemoAuditLogs = () =>
+    loadDemoAuditLogs().filter((log) =>
+      isSuperAdmin
+        ? true
+        : log.domain !== 'System' && allowedDomains.includes(log.domain),
+    );
+
   const [scopedAlerts, setScopedAlerts] = useState<SecurityAlert[]>(() =>
     getAlertsForDomains(allowedDomains),
   );
   const [scopedAuditLogs, setScopedAuditLogs] = useState<AuditLogEntry[]>(() =>
-    getAuditLogsForDomains(allowedDomains),
+    getScopedDemoAuditLogs(),
   );
 
   useEffect(() => {
@@ -48,14 +57,18 @@ export default function ReportsAnalyticsPage() {
     cyberApi
       .getAuditLogs()
       .then(({logs}) => setScopedAuditLogs(logs))
-      .catch(() => setScopedAuditLogs(getAuditLogsForDomains(allowedDomains)));
-  }, [allowedDomains]);
+      .catch(() => setScopedAuditLogs(getScopedDemoAuditLogs()));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allowedDomains, isSuperAdmin]);
 
   const riskTrend = useMemo(
     () => getRiskTrendForDomains(allowedDomains, dateRange),
     [allowedDomains, dateRange],
   );
-  const threatTypes = useMemo(() => getThreatTypesForDomains(allowedDomains), [allowedDomains]);
+  const threatTypes = useMemo(
+    () => getThreatTypesForDomains(allowedDomains, dateRange),
+    [allowedDomains, dateRange],
+  );
   const analyticsComparison = useMemo(
     () => getDomainAnalyticsComparison(allowedDomains),
     [allowedDomains],
@@ -76,53 +89,114 @@ export default function ReportsAnalyticsPage() {
       scopeHealth,
     );
 
+    const actionText = `Downloaded PDF Security Report (${activeTab}, ${dateRange})`;
     await cyberApi
       .recordAuditEvent({
         category: 'DOWNLOAD',
-        action: `Downloaded PDF Security Report (${activeTab}, ${dateRange})`,
+        action: actionText,
         resource: `${scopeLabel} Report`,
         domain: isSuperAdmin ? 'System' : allowedDomains[0],
         outcome: 'Success',
       })
-      .catch(() => undefined);
+      .catch(() => {
+        appendDemoAuditLog({
+          user: user?.email ?? 'demo@cybershield.ai',
+          userName: user?.name ?? 'Demo Operator',
+          role: user ? ROLES[user.role].label : 'Super Admin',
+          domain: isSuperAdmin ? 'System' : allowedDomains[0],
+          category: 'DOWNLOAD',
+          action: actionText,
+          resource: `${scopeLabel} Report`,
+          outcome: 'Success',
+        });
+      });
 
     showToast(
       'PDF Report Generated',
-      `Downloaded ${isSuperAdmin ? 'CyberShield AI' : primaryDomain} (${dateRange}) PDF summary.`,
+      `Downloaded ${isSuperAdmin ? 'CyberShield AI' : primaryDomain} (${dateRange}) PDF with ${scopedAlerts.length} alerts & ${scopedAuditLogs.length} audit logs.`,
       'success',
     );
   };
 
   const handleDownloadExcel = async () => {
     const prefix = isSuperAdmin ? 'all-domains' : primaryDomain?.toLowerCase();
-    downloadCsvReport(
+    downloadExcelReport(
       `cybershield-ai-${prefix}-${activeTab}-analytics`,
-      ['Alert ID', 'Date', 'Time', 'Domain', 'Title', 'Severity', 'Status', 'Risk Score'],
-      scopedAlerts.map((a) => [
-        a.id,
-        a.date,
-        a.timestamp,
-        a.domain,
-        a.title,
-        a.severity,
-        a.status,
-        a.riskScore,
-      ]),
+      `CyberShield AI — ${scopeLabel} (${dateRange})`,
+      [
+        {
+          name: 'Security Alerts',
+          headers: [
+            'Alert ID',
+            'Date',
+            'Time',
+            'Domain',
+            'Title',
+            'Severity',
+            'Status',
+            'Risk Score',
+            'Source IP',
+          ],
+          rows: scopedAlerts.map((a) => [
+            a.id,
+            a.date,
+            a.timestamp,
+            a.domain,
+            a.title,
+            a.severity,
+            a.status,
+            a.riskScore,
+            a.sourceIp,
+          ]),
+        },
+        {
+          name: 'Top Threat Analytics',
+          headers: ['Threat Category', 'Percentage Share (%)', 'Date Range', 'Scope'],
+          rows: threatTypes.map((t) => [t.name, t.value, dateRange, scopeLabel]),
+        },
+        {
+          name: 'Audit History',
+          headers: ['Log ID', 'Timestamp', 'User', 'Role', 'Domain', 'Category', 'Action', 'Outcome', 'IP'],
+          rows: scopedAuditLogs.map((l) => [
+            l.id,
+            l.timestamp,
+            l.user,
+            l.role,
+            l.domain,
+            l.category ?? 'SECURITY_ACTION',
+            l.action,
+            l.outcome,
+            l.ipAddress,
+          ]),
+        },
+      ],
     );
 
+    const actionText = `Exported Excel Security Report (${activeTab}, ${dateRange})`;
     await cyberApi
       .recordAuditEvent({
         category: 'DOWNLOAD',
-        action: `Exported Excel/CSV Security Report (${activeTab}, ${dateRange})`,
+        action: actionText,
         resource: `${scopeLabel} Spreadsheet`,
         domain: isSuperAdmin ? 'System' : allowedDomains[0],
         outcome: 'Success',
       })
-      .catch(() => undefined);
+      .catch(() => {
+        appendDemoAuditLog({
+          user: user?.email ?? 'demo@cybershield.ai',
+          userName: user?.name ?? 'Demo Operator',
+          role: user ? ROLES[user.role].label : 'Super Admin',
+          domain: isSuperAdmin ? 'System' : allowedDomains[0],
+          category: 'DOWNLOAD',
+          action: actionText,
+          resource: `${scopeLabel} Spreadsheet`,
+          outcome: 'Success',
+        });
+      });
 
     showToast(
-      'Excel / CSV Exported',
-      `Downloaded ${scopeLabel} alert & analytics sheet.`,
+      'Excel Workbook Exported',
+      `Downloaded multi-sheet .xls with ${scopedAlerts.length} alerts, threat analytics & ${scopedAuditLogs.length} audit logs.`,
       'success',
     );
   };
@@ -287,9 +361,9 @@ export default function ReportsAnalyticsPage() {
           </div>
 
           <div className="glass-card rounded-2xl border border-blue-400/25 p-5 sm:p-6 lg:col-span-5">
-            <h2 className="font-display text-lg font-bold text-white">Top Threat Types</h2>
+            <h2 className="font-display text-lg font-bold text-white">Top Threat Analytics</h2>
             <p className="mb-4 text-xs text-slate-400">
-              Classification breakdown within {scopeLabel}
+              Classification breakdown within {scopeLabel} ({dateRange})
             </p>
             <ThreatDonutChart data={threatTypes} />
           </div>

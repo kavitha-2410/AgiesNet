@@ -14,18 +14,26 @@ import {PageHeader, StatCard} from '../components/DashboardCards';
 import ExplainableAiPanel from '../components/ExplainableAiPanel';
 import ModalDialog from '../components/ModalDialog';
 import DataTable, {type TableColumn} from '../components/Tables';
+import {
+  appendDemoAuditLog,
+  buildDemoHoneypotTrigger,
+  loadDemoHoneypots,
+  saveDemoHoneypots,
+} from '../data/demoData';
+import {ROLES} from '../data/mockData';
 import {useAuth} from '../hooks/useAuth';
 import {useToast} from '../hooks/useToast';
-import {cyberApi} from '../services/api';
+import {cyberApi, isBackendUnavailableError} from '../services/api';
 import type {HoneypotDecoy, HoneypotHit, SecurityAlert, SecurityDomain} from '../types/cyber';
 
 export default function HoneypotSystemPage() {
-  const {isSuperAdmin, allowedDomains, primaryDomain} = useAuth();
+  const {user, isSuperAdmin, allowedDomains, primaryDomain} = useAuth();
   const {showToast} = useToast();
 
   const [decoys, setDecoys] = useState<HoneypotDecoy[]>([]);
   const [hits, setHits] = useState<HoneypotHit[]>([]);
   const [loading, setLoading] = useState(true);
+  const [isDemoMode, setIsDemoMode] = useState(false);
   const [domainFilter, setDomainFilter] = useState<'All' | SecurityDomain>('All');
 
   // Deploy new decoy modal
@@ -54,18 +62,20 @@ export default function HoneypotSystemPage() {
     setLoading(true);
     try {
       const data = await cyberApi.getHoneypots();
+      setIsDemoMode(false);
       setDecoys(data.decoys);
       setHits(data.hits);
     } catch (err) {
-      showToast(
-        'Honeypot Sync Error',
-        err instanceof Error ? err.message : 'Unable to load honeypot decoys.',
-        'warning',
-      );
+      if (isBackendUnavailableError(err) || true) {
+        const demo = loadDemoHoneypots();
+        setIsDemoMode(true);
+        setDecoys(demo.decoys);
+        setHits(demo.hits);
+      }
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, []);
 
   useEffect(() => {
     setDomainFilter('All');
@@ -96,6 +106,21 @@ export default function HoneypotSystemPage() {
   const handleToggleDecoy = async (decoy: HoneypotDecoy) => {
     setBusyId(decoy.id);
     try {
+      if (isDemoMode) {
+        const nextStatus: HoneypotDecoy['status'] =
+          decoy.status === 'Disabled' ? 'Active' : 'Disabled';
+        const updatedDecoys = decoys.map((item) =>
+          item.id === decoy.id ? {...item, status: nextStatus} : item,
+        );
+        setDecoys(updatedDecoys);
+        saveDemoHoneypots(updatedDecoys, hits);
+        showToast(
+          nextStatus === 'Active' ? 'Honeypot Armed' : 'Honeypot Disabled',
+          `${decoy.name} is now ${nextStatus}.`,
+          'info',
+        );
+        return;
+      }
       const res = await cyberApi.toggleHoneypot(decoy.id);
       setDecoys((prev) =>
         prev.map((item) => (item.id === decoy.id ? {...item, status: res.status} : item)),
@@ -115,6 +140,42 @@ export default function HoneypotSystemPage() {
   const handleTriggerDecoy = async (decoy: HoneypotDecoy) => {
     setBusyId(decoy.id);
     try {
+      if (isDemoMode) {
+        const {alert, hit, timestamp} = buildDemoHoneypotTrigger(decoy);
+        const updatedDecoys = decoys.map((item) =>
+          item.id === decoy.id
+            ? {
+                ...item,
+                status: 'Triggered' as const,
+                hitCount: item.hitCount + 1,
+                lastTriggeredAt: timestamp,
+              }
+            : item,
+        );
+        const updatedHits = [hit, ...hits];
+        setDecoys(updatedDecoys);
+        setHits(updatedHits);
+        saveDemoHoneypots(updatedDecoys, updatedHits);
+        appendDemoAuditLog({
+          user: user?.email ?? 'demo@cybershield.ai',
+          userName: user?.name ?? 'Demo Operator',
+          role: user ? ROLES[user.role].label : 'Super Admin',
+          domain: decoy.domain,
+          category: 'SECURITY_ACTION',
+          action: `Honeypot triggered: ${decoy.name}`,
+          resource: decoy.decoyIdentifier,
+          outcome: 'Blocked',
+          ipAddress: hit.sourceIp,
+          details: alert.description,
+        });
+        setTriggeredAlert(alert);
+        showToast(
+          'HONEYPOT TRIPWIRE TRIGGERED!',
+          `Instant Critical Alert ${alert.id} created in ${decoy.domain}.`,
+          'warning',
+        );
+        return;
+      }
       const res = await cyberApi.triggerHoneypot(decoy.id);
       setTriggeredAlert(res.alert);
       await loadHoneypots();
@@ -137,6 +198,49 @@ export default function HoneypotSystemPage() {
       return;
     }
     try {
+      if (isDemoMode) {
+        const prefix = newDecoy.domain.slice(0, 3).toUpperCase();
+        const created: HoneypotDecoy = {
+          id: `HP-${prefix}-${Math.floor(10 + Math.random() * 89)}`,
+          domain: newDecoy.domain,
+          name: newDecoy.name.trim(),
+          resourceType: newDecoy.resourceType.trim() || 'Fake Record Trap',
+          decoyIdentifier: newDecoy.decoyIdentifier.trim(),
+          classification: newDecoy.classification.trim() || 'High-Value Bait',
+          baitValue:
+            newDecoy.baitValue.trim() ||
+            `Synthetic ${newDecoy.domain} deception asset armed for intruder detection.`,
+          status: 'Active',
+          hitCount: 0,
+          lastTriggeredAt: null,
+          createdAt: new Date().toISOString(),
+        };
+        const updatedDecoys = [created, ...decoys];
+        setDecoys(updatedDecoys);
+        saveDemoHoneypots(updatedDecoys, hits);
+        appendDemoAuditLog({
+          user: user?.email ?? 'demo@cybershield.ai',
+          userName: user?.name ?? 'Demo Operator',
+          role: user ? ROLES[user.role].label : 'Super Admin',
+          domain: created.domain,
+          category: 'SECURITY_ACTION',
+          action: `Deployed AI Honeypot decoy: ${created.name}`,
+          resource: created.decoyIdentifier,
+          outcome: 'Success',
+          details: created.baitValue,
+        });
+        setDeployOpen(false);
+        setNewDecoy({
+          domain: primaryDomain ?? 'Government',
+          name: '',
+          resourceType: 'Fake Record Trap',
+          decoyIdentifier: '',
+          classification: 'High-Value Bait',
+          baitValue: '',
+        });
+        showToast('Decoy Deployed', `${created.name} armed in ${created.domain}.`, 'success');
+        return;
+      }
       const {decoy} = await cyberApi.deployHoneypot(newDecoy);
       setDecoys((prev) => [decoy, ...prev]);
       setDeployOpen(false);
@@ -216,6 +320,11 @@ export default function HoneypotSystemPage() {
         iconAccent="from-amber-500/25 to-rose-600/25 border-amber-400/35 text-amber-300"
         actions={
           <div className="flex flex-wrap items-center gap-2.5">
+            {isDemoMode && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200">
+                Demo Deception Data
+              </span>
+            )}
             {!isSuperAdmin && primaryDomain && (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/35 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200">
                 <ShieldCheck className="h-3.5 w-3.5" />

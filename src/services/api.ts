@@ -7,7 +7,6 @@ import type {
   HoneypotDecoy,
   HoneypotHit,
   LiveThreatEvent,
-  MfaChallengeResponse,
   SecurityAlert,
   SecurityDomain,
   ThreatMapNode,
@@ -37,6 +36,25 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
+export class ApiError extends Error {
+  status: number;
+  hasServerMessage: boolean;
+
+  constructor(message: string, status: number, hasServerMessage: boolean) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.hasServerMessage = hasServerMessage;
+  }
+}
+
+export function isBackendUnavailableError(err: unknown): boolean {
+  if (err instanceof ApiError) {
+    return err.status >= 500 && !err.hasServerMessage;
+  }
+  return true;
+}
+
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
   const headers = new Headers(init.headers);
@@ -54,49 +72,30 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const message =
+    const serverMsg =
       typeof (payload as {error?: unknown}).error === 'string'
         ? (payload as {error: string}).error
-        : `Request failed (${response.status})`;
-    throw new Error(message);
+        : null;
+    throw new ApiError(
+      serverMsg ?? `Request failed (${response.status})`,
+      response.status,
+      Boolean(serverMsg),
+    );
   }
 
   return payload as T;
 }
 
 export const cyberApi = {
-  loginStep1(params: {email: string; password: string; role: UserRole}) {
-    return apiRequest<
-      | MfaChallengeResponse
-      | {mfaRequired: false; token: string; user: AuthUser}
-    >('/api/auth/login', {
+  login(params: {email: string; password: string; role: UserRole}) {
+    return apiRequest<{token: string; user: AuthUser}>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify(params),
-    });
-  },
-
-  verifyOtp(params: {challengeId: string; otp: string}) {
-    return apiRequest<{token: string; user: AuthUser}>('/api/auth/verify-otp', {
-      method: 'POST',
-      body: JSON.stringify(params),
-    });
-  },
-
-  resendOtp(challengeId: string) {
-    return apiRequest<{
-      challengeId: string;
-      maskedEmail: string;
-      expiresInSeconds: number;
-      demoOtpPreview: string;
-      message: string;
-    }>('/api/auth/resend-otp', {
-      method: 'POST',
-      body: JSON.stringify({challengeId}),
     });
   },
 
   signup(params: {name: string; email: string; password: string; role: UserRole}) {
-    return apiRequest<MfaChallengeResponse>('/api/auth/signup', {
+    return apiRequest<{token: string; user: AuthUser}>('/api/auth/signup', {
       method: 'POST',
       body: JSON.stringify(params),
     });

@@ -27,29 +27,18 @@ async function request<T>(
   return {status: res.status, data};
 }
 
-async function loginWithMfa(email: string, role: string): Promise<string> {
-  const step1 = await request<{
-    mfaRequired: boolean;
-    challengeId: string;
-    demoOtpPreview: string;
+async function login(email: string, role: string): Promise<string> {
+  const res = await request<{
+    token: string;
+    user: {role: string; email: string};
   }>('/api/auth/login', {
     method: 'POST',
     body: {email, password: 'CyberShield@2026', role},
   });
-  assert.equal(step1.status, 200);
-  assert.equal(step1.data.mfaRequired, true);
-  assert.equal(step1.data.demoOtpPreview.length, 6);
-
-  const step2 = await request<{token: string}>('/api/auth/verify-otp', {
-    method: 'POST',
-    body: {
-      challengeId: step1.data.challengeId,
-      otp: step1.data.demoOtpPreview,
-    },
-  });
-  assert.equal(step2.status, 200);
-  assert.ok(step2.data.token);
-  return step2.data.token;
+  assert.equal(res.status, 200);
+  assert.ok(res.data.token);
+  assert.equal(res.data.user.role, role);
+  return res.data.token;
 }
 
 before(async () => {
@@ -72,8 +61,33 @@ after(async () => {
   });
 });
 
-test('1. MFA rejects invalid OTP and accepts valid 6-digit OTP', async () => {
-  const step1 = await request<{challengeId: string; demoOtpPreview: string}>('/api/auth/login', {
+test('1. Direct login validates password & role and removes all MFA endpoints', async () => {
+  const badPassword = await request('/api/auth/login', {
+    method: 'POST',
+    body: {
+      email: 'admin@cybershield.ai',
+      password: 'WrongPassword!',
+      role: 'super_admin',
+    },
+  });
+  assert.equal(badPassword.status, 401);
+
+  const wrongRole = await request('/api/auth/login', {
+    method: 'POST',
+    body: {
+      email: 'admin@cybershield.ai',
+      password: 'CyberShield@2026',
+      role: 'banking_analyst',
+    },
+  });
+  assert.equal(wrongRole.status, 403);
+
+  const goodLogin = await request<{
+    token: string;
+    user: {role: string};
+    challengeId?: string;
+    mfaRequired?: boolean;
+  }>('/api/auth/login', {
     method: 'POST',
     body: {
       email: 'admin@cybershield.ai',
@@ -81,29 +95,28 @@ test('1. MFA rejects invalid OTP and accepts valid 6-digit OTP', async () => {
       role: 'super_admin',
     },
   });
-  assert.equal(step1.status, 200);
+  assert.equal(goodLogin.status, 200);
+  assert.ok(goodLogin.data.token);
+  assert.equal(goodLogin.data.user.role, 'super_admin');
+  assert.equal(goodLogin.data.challengeId, undefined);
+  assert.equal(goodLogin.data.mfaRequired, undefined);
 
-  const badOtp = await request<{error: string}>('/api/auth/verify-otp', {
-    method: 'POST',
-    body: {challengeId: step1.data.challengeId, otp: '000000'},
-  });
-  if (step1.data.demoOtpPreview !== '000000') {
-    assert.equal(badOtp.status, 401);
+  for (const removedPath of [
+    '/api/auth/verify-otp',
+    '/api/auth/resend-otp',
+    '/api/auth/verify-authenticator',
+    '/api/auth/refresh-challenge',
+  ]) {
+    const res = await request(removedPath, {method: 'POST', body: {}});
+    assert.equal(res.status, 404, `Expected 404 for removed endpoint ${removedPath}`);
   }
-
-  const goodOtp = await request<{token: string; user: {role: string}}>('/api/auth/verify-otp', {
-    method: 'POST',
-    body: {challengeId: step1.data.challengeId, otp: step1.data.demoOtpPreview},
-  });
-  assert.equal(goodOtp.status, 200);
-  assert.equal(goodOtp.data.user.role, 'super_admin');
 });
 
 test('2. Strict RBAC isolates alerts, monitoring, map nodes, and honeypots per domain', async () => {
-  const govToken = await loginWithMfa('gov.officer@cybershield.ai', 'government_officer');
-  const bankToken = await loginWithMfa('banking.analyst@cybershield.ai', 'banking_analyst');
-  const healthToken = await loginWithMfa('health.officer@cybershield.ai', 'healthcare_officer');
-  const adminToken = await loginWithMfa('admin@cybershield.ai', 'super_admin');
+  const govToken = await login('gov.officer@cybershield.ai', 'government_officer');
+  const bankToken = await login('banking.analyst@cybershield.ai', 'banking_analyst');
+  const healthToken = await login('health.officer@cybershield.ai', 'healthcare_officer');
+  const adminToken = await login('admin@cybershield.ai', 'super_admin');
 
   const govAlerts = await request<{alerts: Array<{domain: string; xai?: unknown}>}>('/api/alerts', {
     token: govToken,
@@ -143,7 +156,7 @@ test('2. Strict RBAC isolates alerts, monitoring, map nodes, and honeypots per d
 });
 
 test('3. AI Honeypot trigger creates instant Critical Alert with XAI, Live Event, and Audit log', async () => {
-  const bankToken = await loginWithMfa('banking.analyst@cybershield.ai', 'banking_analyst');
+  const bankToken = await login('banking.analyst@cybershield.ai', 'banking_analyst');
 
   const deployed = await request<{decoy: {id: string; domain: string}}>('/api/honeypots', {
     method: 'POST',
@@ -193,8 +206,13 @@ test('3. AI Honeypot trigger creates instant Critical Alert with XAI, Live Event
   assert.ok(auditRes.data.logs.length >= 2);
 });
 
-test('4. Signup + Logout + Audit Trail lifecycle', async () => {
-  const signupRes = await request<{challengeId: string; demoOtpPreview: string}>('/api/auth/signup', {
+test('4. Signup + Logout + Audit Trail lifecycle (no MFA)', async () => {
+  const signupRes = await request<{
+    token: string;
+    user: {role: string; email: string};
+    challengeId?: string;
+    mfaRequired?: boolean;
+  }>('/api/auth/signup', {
     method: 'POST',
     body: {
       name: 'Maya Verma',
@@ -204,19 +222,23 @@ test('4. Signup + Logout + Audit Trail lifecycle', async () => {
     },
   });
   assert.equal(signupRes.status, 201);
+  assert.ok(signupRes.data.token);
+  assert.equal(signupRes.data.user.role, 'government_officer');
+  assert.equal(signupRes.data.challengeId, undefined);
+  assert.equal(signupRes.data.mfaRequired, undefined);
 
-  const verifyRes = await request<{token: string}>('/api/auth/verify-otp', {
-    method: 'POST',
-    body: {challengeId: signupRes.data.challengeId, otp: signupRes.data.demoOtpPreview},
+  const meRes = await request<{user: {email: string}}>('/api/auth/me', {
+    token: signupRes.data.token,
   });
-  assert.equal(verifyRes.status, 200);
+  assert.equal(meRes.status, 200);
+  assert.equal(meRes.data.user.email, 'maya.gov@cybershield.ai');
 
   const logoutRes = await request('/api/auth/logout', {
     method: 'POST',
-    token: verifyRes.data.token,
+    token: signupRes.data.token,
   });
   assert.equal(logoutRes.status, 200);
 
-  const meAfterLogout = await request('/api/auth/me', {token: verifyRes.data.token});
+  const meAfterLogout = await request('/api/auth/me', {token: signupRes.data.token});
   assert.equal(meAfterLogout.status, 401);
 });

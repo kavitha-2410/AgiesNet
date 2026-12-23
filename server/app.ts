@@ -30,7 +30,6 @@ interface DbUserRow {
   password_hash: string;
   role: UserRole;
   department: string;
-  mfa_enabled: number;
 }
 
 interface AuthedRequest extends Request {
@@ -40,7 +39,6 @@ interface AuthedRequest extends Request {
     email: string;
     role: UserRole;
     department: string;
-    mfaEnabled: boolean;
     allowedDomains: SecurityDomain[];
     isSuperAdmin: boolean;
     token: string;
@@ -72,21 +70,10 @@ function makeInitials(name: string): string {
   return name.slice(0, 2).toUpperCase() || 'CS';
 }
 
-function maskEmail(email: string): string {
-  const [local, domain] = email.split('@');
-  if (!domain) return email;
-  const shown = local.slice(0, 2);
-  return `${shown}***@${domain}`;
-}
-
 function clientIp(req: Request): string {
   const fwd = req.headers['x-forwarded-for'];
   if (typeof fwd === 'string' && fwd.length > 0) return fwd.split(',')[0].trim();
   return req.ip || '127.0.0.1';
-}
-
-function generateSixDigitOtp(): string {
-  return String(crypto.randomInt(100000, 999999));
 }
 
 function formatUserPayload(user: {
@@ -95,7 +82,6 @@ function formatUserPayload(user: {
   email: string;
   role: UserRole;
   department: string;
-  mfaEnabled?: boolean;
 }) {
   return {
     id: user.id,
@@ -105,7 +91,6 @@ function formatUserPayload(user: {
     department: user.department,
     avatarInitials: makeInitials(user.name),
     lastLogin: nowTime12(),
-    mfaEnabled: user.mfaEnabled ?? true,
   };
 }
 
@@ -167,7 +152,7 @@ export function createApp(db: DatabaseSync) {
     }
 
     const userRow = db
-      .prepare('SELECT id, name, email, role, department, mfa_enabled FROM users WHERE id = ?')
+      .prepare('SELECT id, name, email, role, department FROM users WHERE id = ?')
       .get(session.user_id) as Omit<DbUserRow, 'password_hash'> | undefined;
 
     if (!userRow || !ROLES[userRow.role]) {
@@ -182,7 +167,6 @@ export function createApp(db: DatabaseSync) {
       email: userRow.email,
       role: userRow.role,
       department: userRow.department,
-      mfaEnabled: Boolean(userRow.mfa_enabled),
       allowedDomains,
       isSuperAdmin: userRow.role === 'super_admin',
       token,
@@ -195,7 +179,7 @@ export function createApp(db: DatabaseSync) {
   });
 
   // --------------------------------------------------------------------------
-  // Authentication & MFA (OTP) Endpoints
+  // Authentication Endpoints (Password + Role-Based Access)
   // --------------------------------------------------------------------------
   app.post('/api/auth/login', (req, res) => {
     const {email, password, role} = req.body as {
@@ -286,156 +270,11 @@ export function createApp(db: DatabaseSync) {
     const scopeDomain: SecurityDomain | 'System' =
       activeRole === 'super_admin' ? 'System' : roleDef.allowedDomains[0];
 
-    // If MFA is disabled on user account, issue direct session
-    if (!userRow.mfa_enabled) {
-      const token = crypto.randomBytes(32).toString('hex');
-      db.prepare(
-        'INSERT INTO sessions (token, user_id, role, created_at, expires_at) VALUES (?, ?, ?, ?, ?)',
-      ).run(token, userRow.id, activeRole, new Date().toISOString(), Date.now() + 86400_000);
-
-      recordAudit({
-        user: userRow.email,
-        userName: userRow.name,
-        role: roleDef.label,
-        domain: scopeDomain,
-        category: 'AUTH',
-        action: 'User logged in (MFA disabled)',
-        resource: 'CyberShield Auth Gateway',
-        outcome: 'Success',
-        ipAddress: clientIp(req),
-        details: `Authenticated as ${roleDef.label}`,
-      });
-
-      res.json({
-        mfaRequired: false,
-        token,
-        user: formatUserPayload({
-          id: userRow.id,
-          name: userRow.name,
-          email: userRow.email,
-          role: activeRole,
-          department: userRow.department,
-          mfaEnabled: false,
-        }),
-      });
-      return;
-    }
-
-    // Create 6-digit MFA OTP challenge
-    const challengeId = `mfa-${crypto.randomUUID()}`;
-    const otpCode = generateSixDigitOtp();
-    const expiresAt = Date.now() + 5 * 60 * 1000;
-
-    db.prepare(`
-      INSERT INTO mfa_challenges (id, user_id, email, role, otp_code, expires_at, attempts, verified, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?)
-    `).run(challengeId, userRow.id, userRow.email, activeRole, otpCode, expiresAt, new Date().toISOString());
-
-    recordAudit({
-      user: userRow.email,
-      userName: userRow.name,
-      role: roleDef.label,
-      domain: scopeDomain,
-      category: 'AUTH',
-      action: 'MFA OTP challenge issued for login',
-      resource: 'MFA Verification Service',
-      outcome: 'Success',
-      ipAddress: clientIp(req),
-      details: `6-digit OTP issued for ${roleDef.label}`,
-    });
-
-    res.json({
-      mfaRequired: true,
-      challengeId,
-      email: userRow.email,
-      maskedEmail: maskEmail(userRow.email),
-      role: activeRole,
-      expiresInSeconds: 300,
-      demoOtpPreview: otpCode,
-      message: '6-digit verification code generated. Enter OTP to complete login.',
-    });
-  });
-
-  app.post('/api/auth/verify-otp', (req, res) => {
-    const {challengeId, otp} = req.body as {challengeId?: string; otp?: string};
-
-    if (!challengeId || !otp?.trim()) {
-      res.status(400).json({error: 'Challenge ID and 6-digit OTP are required.'});
-      return;
-    }
-
-    const challenge = db
-      .prepare('SELECT * FROM mfa_challenges WHERE id = ?')
-      .get(challengeId) as
-      | {
-          id: string;
-          user_id: string;
-          email: string;
-          role: UserRole;
-          otp_code: string;
-          expires_at: number;
-          attempts: number;
-          verified: number;
-        }
-      | undefined;
-
-    if (!challenge) {
-      res.status(404).json({error: 'MFA challenge not found. Please sign in again.'});
-      return;
-    }
-
-    if (challenge.verified) {
-      res.status(400).json({error: 'This verification code has already been used.'});
-      return;
-    }
-
-    if (challenge.expires_at < Date.now()) {
-      res.status(400).json({error: 'Verification code expired. Please resend a new OTP.'});
-      return;
-    }
-
-    if (challenge.attempts >= 5) {
-      res.status(429).json({error: 'Too many invalid OTP attempts. Please start login again.'});
-      return;
-    }
-
-    const userRow = db
-      .prepare('SELECT id, name, email, role, department, mfa_enabled FROM users WHERE id = ?')
-      .get(challenge.user_id) as Omit<DbUserRow, 'password_hash'> | undefined;
-
-    if (!userRow) {
-      res.status(404).json({error: 'Account not found.'});
-      return;
-    }
-
-    const roleDef = ROLES[userRow.role];
-    const scopeDomain: SecurityDomain | 'System' =
-      userRow.role === 'super_admin' ? 'System' : roleDef.allowedDomains[0];
-
-    if (otp.trim() !== challenge.otp_code) {
-      db.prepare('UPDATE mfa_challenges SET attempts = attempts + 1 WHERE id = ?').run(challengeId);
-      recordAudit({
-        user: userRow.email,
-        userName: userRow.name,
-        role: roleDef.label,
-        domain: scopeDomain,
-        category: 'AUTH',
-        action: 'Invalid MFA OTP entered',
-        resource: 'MFA Verification Service',
-        outcome: 'Blocked',
-        ipAddress: clientIp(req),
-        details: `Attempt #${challenge.attempts + 1} rejected`,
-      });
-      res.status(401).json({error: 'Incorrect 6-digit OTP code. Please verify and try again.'});
-      return;
-    }
-
-    db.prepare('UPDATE mfa_challenges SET verified = 1 WHERE id = ?').run(challengeId);
-
+    // Issue authenticated session directly after password & role verification
     const token = crypto.randomBytes(32).toString('hex');
     db.prepare(
       'INSERT INTO sessions (token, user_id, role, created_at, expires_at) VALUES (?, ?, ?, ?, ?)',
-    ).run(token, userRow.id, userRow.role, new Date().toISOString(), Date.now() + 86400_000);
+    ).run(token, userRow.id, activeRole, new Date().toISOString(), Date.now() + 86400_000);
 
     recordAudit({
       user: userRow.email,
@@ -443,11 +282,11 @@ export function createApp(db: DatabaseSync) {
       role: roleDef.label,
       domain: scopeDomain,
       category: 'AUTH',
-      action: 'MFA verified & user logged in',
+      action: 'User logged in',
       resource: 'CyberShield Auth Gateway',
       outcome: 'Success',
       ipAddress: clientIp(req),
-      details: `Second-step OTP verified for ${roleDef.label}`,
+      details: `Authenticated as ${roleDef.label}`,
     });
 
     res.json({
@@ -456,41 +295,9 @@ export function createApp(db: DatabaseSync) {
         id: userRow.id,
         name: userRow.name,
         email: userRow.email,
-        role: userRow.role,
+        role: activeRole,
         department: userRow.department,
-        mfaEnabled: Boolean(userRow.mfa_enabled),
       }),
-    });
-  });
-
-  app.post('/api/auth/resend-otp', (req, res) => {
-    const {challengeId} = req.body as {challengeId?: string};
-    if (!challengeId) {
-      res.status(400).json({error: 'Challenge ID is required.'});
-      return;
-    }
-    const challenge = db
-      .prepare('SELECT * FROM mfa_challenges WHERE id = ?')
-      .get(challengeId) as
-      | {id: string; email: string; role: UserRole; verified: number}
-      | undefined;
-
-    if (!challenge || challenge.verified) {
-      res.status(404).json({error: 'Active MFA challenge not found.'});
-      return;
-    }
-
-    const nextOtp = generateSixDigitOtp();
-    db.prepare(
-      'UPDATE mfa_challenges SET otp_code = ?, expires_at = ?, attempts = 0 WHERE id = ?',
-    ).run(nextOtp, Date.now() + 5 * 60 * 1000, challengeId);
-
-    res.json({
-      challengeId,
-      maskedEmail: maskEmail(challenge.email),
-      expiresInSeconds: 300,
-      demoOtpPreview: nextOtp,
-      message: 'A new 6-digit OTP has been issued.',
     });
   });
 
@@ -524,8 +331,8 @@ export function createApp(db: DatabaseSync) {
     const now = new Date().toISOString();
 
     db.prepare(`
-      INSERT INTO users (id, name, email, password_hash, role, department, mfa_enabled, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+      INSERT INTO users (id, name, email, password_hash, role, department, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(userId, name.trim(), normalizedEmail, hashPassword(password), role, dept, now);
 
     const userSettings: UserSettingsState = {
@@ -543,12 +350,10 @@ export function createApp(db: DatabaseSync) {
       now,
     );
 
-    const challengeId = `mfa-${crypto.randomUUID()}`;
-    const otpCode = generateSixDigitOtp();
-    db.prepare(`
-      INSERT INTO mfa_challenges (id, user_id, email, role, otp_code, expires_at, attempts, verified, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?)
-    `).run(challengeId, userId, normalizedEmail, role, otpCode, Date.now() + 5 * 60 * 1000, now);
+    const token = crypto.randomBytes(32).toString('hex');
+    db.prepare(
+      'INSERT INTO sessions (token, user_id, role, created_at, expires_at) VALUES (?, ?, ?, ?, ?)',
+    ).run(token, userId, role, now, Date.now() + 86400_000);
 
     const scopeDomain: SecurityDomain | 'System' =
       role === 'super_admin' ? 'System' : roleDef.allowedDomains[0];
@@ -559,7 +364,7 @@ export function createApp(db: DatabaseSync) {
       role: roleDef.label,
       domain: scopeDomain,
       category: 'AUTH',
-      action: 'New user registered & MFA challenge issued',
+      action: 'New user registered & signed in',
       resource: 'Identity Provisioning',
       outcome: 'Success',
       ipAddress: clientIp(req),
@@ -567,14 +372,14 @@ export function createApp(db: DatabaseSync) {
     });
 
     res.status(201).json({
-      mfaRequired: true,
-      challengeId,
-      email: normalizedEmail,
-      maskedEmail: maskEmail(normalizedEmail),
-      role,
-      expiresInSeconds: 300,
-      demoOtpPreview: otpCode,
-      message: 'Account created! Enter the 6-digit MFA OTP to activate your session.',
+      token,
+      user: formatUserPayload({
+        id: userId,
+        name: name.trim(),
+        email: normalizedEmail,
+        role,
+        department: dept,
+      }),
     });
   });
 
@@ -1349,7 +1154,6 @@ export function createApp(db: DatabaseSync) {
         },
         security: {
           ...DEFAULT_SETTINGS.security,
-          twoFactorEnabled: auth.mfaEnabled,
         },
       },
     });
@@ -1373,12 +1177,9 @@ export function createApp(db: DatabaseSync) {
       ON CONFLICT(user_id) DO UPDATE SET settings_json = excluded.settings_json, updated_at = excluded.updated_at
     `).run(auth.id, JSON.stringify(settings), new Date().toISOString());
 
-    db.prepare(
-      'UPDATE users SET name = ?, department = ?, mfa_enabled = ? WHERE id = ?',
-    ).run(
+    db.prepare('UPDATE users SET name = ?, department = ? WHERE id = ?').run(
       settings.profile.fullName,
       settings.profile.department,
-      settings.security.twoFactorEnabled ? 1 : 0,
       auth.id,
     );
 
@@ -1392,7 +1193,7 @@ export function createApp(db: DatabaseSync) {
       resource: 'User Preferences & Policy',
       outcome: 'Success',
       ipAddress: clientIp(req),
-      details: `MFA=${settings.security.twoFactorEnabled ? 'Enabled' : 'Disabled'}`,
+      details: `Updated ${section ?? 'account'} preferences`,
     });
 
     res.json({settings});

@@ -15,16 +15,25 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import {useTheme} from '../hooks/useTheme';
 import type {TrendPoint} from '../types/cyber';
 
-const TOOLTIP_STYLE = {
-  backgroundColor: 'rgba(8, 15, 36, 0.96)',
-  border: '1px solid rgba(56, 189, 248, 0.35)',
-  borderRadius: '12px',
-  color: '#f8fafc',
-  fontSize: '12px',
-  boxShadow: '0 14px 30px -10px rgba(0,0,0,0.7)',
-};
+function useChartTheme() {
+  const {isDark} = useTheme();
+  return {
+    axisColor: isDark ? '#94a3b8' : '#475569',
+    gridColor: isDark ? 'rgba(148,163,184,0.12)' : 'rgba(15,23,42,0.09)',
+    legendColor: isDark ? '#cbd5e1' : '#334155',
+    tooltipStyle: {
+      backgroundColor: isDark ? 'rgba(8, 15, 36, 0.96)' : 'rgba(255, 255, 255, 0.98)',
+      border: isDark ? '1px solid rgba(56, 189, 248, 0.35)' : '1px solid rgba(148, 163, 184, 0.45)',
+      borderRadius: '12px',
+      color: isDark ? '#f8fafc' : '#0f172a',
+      fontSize: '12px',
+      boxShadow: isDark ? '0 14px 30px -10px rgba(0,0,0,0.7)' : '0 12px 24px -10px rgba(15,23,42,0.16)',
+    },
+  };
+}
 
 export function AreaTrendChart({
   data,
@@ -39,6 +48,7 @@ export function AreaTrendChart({
   height?: number;
   primaryLabel?: string;
 }) {
+  const {axisColor, gridColor, tooltipStyle} = useChartTheme();
   return (
     <div style={{width: '100%', height}}>
       <ResponsiveContainer width="100%" height="100%">
@@ -49,10 +59,10 @@ export function AreaTrendChart({
               <stop offset="95%" stopColor={stroke} stopOpacity={0.02} />
             </linearGradient>
           </defs>
-          <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" vertical={false} />
-          <XAxis dataKey="label" stroke="#94a3b8" fontSize={12} tickLine={false} axisLine={false} />
-          <YAxis stroke="#94a3b8" fontSize={12} tickLine={false} axisLine={false} />
-          <Tooltip contentStyle={TOOLTIP_STYLE} />
+          <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+          <XAxis dataKey="label" stroke={axisColor} fontSize={12} tickLine={false} axisLine={false} />
+          <YAxis stroke={axisColor} fontSize={12} tickLine={false} axisLine={false} />
+          <Tooltip contentStyle={tooltipStyle} />
           <Area
             type="monotone"
             dataKey="value"
@@ -80,15 +90,16 @@ export function DualLineTrendChart({
   primaryName?: string;
   secondaryName?: string;
 }) {
+  const {axisColor, gridColor, legendColor, tooltipStyle} = useChartTheme();
   return (
     <div style={{width: '100%', height}}>
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={data} margin={{top: 10, right: 12, left: -18, bottom: 0}}>
-          <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" vertical={false} />
-          <XAxis dataKey="label" stroke="#94a3b8" fontSize={12} tickLine={false} axisLine={false} />
-          <YAxis stroke="#94a3b8" fontSize={12} tickLine={false} axisLine={false} />
-          <Tooltip contentStyle={TOOLTIP_STYLE} />
-          <Legend wrapperStyle={{fontSize: '12px', color: '#cbd5e1'}} />
+          <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+          <XAxis dataKey="label" stroke={axisColor} fontSize={12} tickLine={false} axisLine={false} />
+          <YAxis stroke={axisColor} fontSize={12} tickLine={false} axisLine={false} />
+          <Tooltip contentStyle={tooltipStyle} />
+          <Legend wrapperStyle={{fontSize: '12px', color: legendColor}} />
           <Line
             type="monotone"
             dataKey="value"
@@ -122,6 +133,7 @@ export function GradientBarChart({
   height?: number;
   barName?: string;
 }) {
+  const {axisColor, gridColor, tooltipStyle} = useChartTheme();
   return (
     <div style={{width: '100%', height}}>
       <ResponsiveContainer width="100%" height="100%">
@@ -132,10 +144,10 @@ export function GradientBarChart({
               <stop offset="100%" stopColor="#0284c7" stopOpacity={0.45} />
             </linearGradient>
           </defs>
-          <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" vertical={false} />
-          <XAxis dataKey="label" stroke="#94a3b8" fontSize={12} tickLine={false} axisLine={false} />
-          <YAxis stroke="#94a3b8" fontSize={12} tickLine={false} axisLine={false} />
-          <Tooltip contentStyle={TOOLTIP_STYLE} cursor={{fill: 'rgba(56,189,248,0.08)'}} />
+          <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+          <XAxis dataKey="label" stroke={axisColor} fontSize={12} tickLine={false} axisLine={false} />
+          <YAxis stroke={axisColor} fontSize={12} tickLine={false} axisLine={false} />
+          <Tooltip contentStyle={tooltipStyle} cursor={{fill: 'rgba(56,189,248,0.08)'}} />
           <Bar
             dataKey="value"
             name={barName}
@@ -156,6 +168,7 @@ export function ThreatDonutChart({
   data: Array<{name: string; value: number; color: string}>;
   height?: number;
 }) {
+  const {tooltipStyle} = useChartTheme();
   return (
     <div className="flex flex-col items-center gap-4 sm:flex-row">
       <div className="w-full sm:w-1/2" style={{height}}>
@@ -176,25 +189,33 @@ export function ThreatDonutChart({
                 <Cell key={entry.name} fill={entry.color} />
               ))}
             </Pie>
-            <Tooltip contentStyle={TOOLTIP_STYLE} />
+            <Tooltip contentStyle={tooltipStyle} formatter={(val) => [`${val}%`, 'Share']} />
           </PieChart>
         </ResponsiveContainer>
       </div>
 
-      <div className="w-full space-y-3 sm:w-1/2">
+      <div className="w-full space-y-2.5 sm:w-1/2">
         {data.map((item) => (
           <div
             key={item.name}
-            className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5"
+            className="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5"
           >
-            <div className="flex items-center gap-2.5">
-              <span
-                className="h-3 w-3 rounded-full"
-                style={{backgroundColor: item.color, boxShadow: `0 0 8px ${item.color}`}}
-              />
-              <span className="text-sm font-medium text-slate-200">{item.name}</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span
+                  className="h-3 w-3 shrink-0 rounded-full"
+                  style={{backgroundColor: item.color, boxShadow: `0 0 8px ${item.color}`}}
+                />
+                <span className="text-xs font-medium text-slate-200 sm:text-sm">{item.name}</span>
+              </div>
+              <span className="font-mono text-sm font-bold text-white">{item.value}%</span>
             </div>
-            <span className="font-mono text-sm font-semibold text-white">{item.value}%</span>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full rounded-full transition-all duration-500"
+                style={{width: `${Math.min(100, item.value)}%`, backgroundColor: item.color}}
+              />
+            </div>
           </div>
         ))}
       </div>
@@ -209,15 +230,16 @@ export function DomainComparisonChart({
   data: Array<{domain: string; detected: number; blocked: number; riskScore: number}>;
   height?: number;
 }) {
+  const {axisColor, gridColor, legendColor, tooltipStyle} = useChartTheme();
   return (
     <div style={{width: '100%', height}}>
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} margin={{top: 10, right: 12, left: -16, bottom: 0}}>
-          <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" vertical={false} />
-          <XAxis dataKey="domain" stroke="#94a3b8" fontSize={12} tickLine={false} axisLine={false} />
-          <YAxis stroke="#94a3b8" fontSize={12} tickLine={false} axisLine={false} />
-          <Tooltip contentStyle={TOOLTIP_STYLE} cursor={{fill: 'rgba(99,102,241,0.08)'}} />
-          <Legend wrapperStyle={{fontSize: '12px'}} />
+          <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+          <XAxis dataKey="domain" stroke={axisColor} fontSize={12} tickLine={false} axisLine={false} />
+          <YAxis stroke={axisColor} fontSize={12} tickLine={false} axisLine={false} />
+          <Tooltip contentStyle={tooltipStyle} cursor={{fill: 'rgba(99,102,241,0.08)'}} />
+          <Legend wrapperStyle={{fontSize: '12px', color: legendColor}} />
           <Bar dataKey="detected" name="Threats Detected" fill="#f43f5e" radius={[6, 6, 0, 0]} maxBarSize={36} />
           <Bar dataKey="blocked" name="Auto-Blocked" fill="#38bdf8" radius={[6, 6, 0, 0]} maxBarSize={36} />
         </BarChart>

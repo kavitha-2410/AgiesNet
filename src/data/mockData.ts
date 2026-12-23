@@ -336,12 +336,83 @@ export function getRiskTrendForDomains(
   return {data: HEALTHCARE_REPORT_RISK_TREND[dateRange], latestRisk: 75};
 }
 
-export function getThreatTypesForDomains(allowedDomains: SecurityDomain[]) {
-  if (allowedDomains.length === 3) return TOP_THREAT_TYPES;
-  const domain = allowedDomains[0];
-  if (domain === 'Government') return GOVERNMENT_THREAT_TYPES;
-  if (domain === 'Banking') return BANKING_THREAT_TYPES;
-  return HEALTHCARE_THREAT_TYPES;
+const THREAT_TYPES_BY_RANGE: Record<
+  'all' | SecurityDomain,
+  Record<string, Array<{name: string; value: number; color: string}>>
+> = {
+  all: {
+    'Last 7 Days': [
+      {name: 'Behavioral Anomaly', value: 42, color: '#38bdf8'},
+      {name: 'Unauthorized Access', value: 31, color: '#8b5cf6'},
+      {name: 'Data Exfiltration', value: 18, color: '#f43f5e'},
+      {name: 'Credential Abuse', value: 9, color: '#f59e0b'},
+    ],
+    'Last 30 Days': [
+      {name: 'Behavioral Anomaly', value: 38, color: '#38bdf8'},
+      {name: 'Unauthorized Access', value: 29, color: '#8b5cf6'},
+      {name: 'Data Exfiltration', value: 21, color: '#f43f5e'},
+      {name: 'Credential Abuse', value: 12, color: '#f59e0b'},
+    ],
+    'Last 90 Days': [
+      {name: 'Behavioral Anomaly', value: 46, color: '#38bdf8'},
+      {name: 'Unauthorized Access', value: 26, color: '#8b5cf6'},
+      {name: 'Data Exfiltration', value: 17, color: '#f43f5e'},
+      {name: 'Credential Abuse', value: 11, color: '#f59e0b'},
+    ],
+  },
+  Government: {
+    'Last 7 Days': [
+      {name: 'Land Deed Anomaly', value: 44, color: '#38bdf8'},
+      {name: 'Exam Vault Probes', value: 32, color: '#8b5cf6'},
+      {name: 'Privilege Escalation', value: 16, color: '#f43f5e'},
+      {name: 'API Scraping', value: 8, color: '#f59e0b'},
+    ],
+    'Last 30 Days': GOVERNMENT_THREAT_TYPES,
+    'Last 90 Days': [
+      {name: 'Land Deed Anomaly', value: 49, color: '#38bdf8'},
+      {name: 'Exam Vault Probes', value: 28, color: '#8b5cf6'},
+      {name: 'Privilege Escalation', value: 15, color: '#f43f5e'},
+      {name: 'API Scraping', value: 8, color: '#f59e0b'},
+    ],
+  },
+  Banking: {
+    'Last 7 Days': [
+      {name: 'Wire Fraud Anomaly', value: 51, color: '#8b5cf6'},
+      {name: 'Brute-Force Logins', value: 27, color: '#38bdf8'},
+      {name: 'Account Takeover', value: 14, color: '#f43f5e'},
+      {name: 'Token Replay', value: 8, color: '#f59e0b'},
+    ],
+    'Last 30 Days': BANKING_THREAT_TYPES,
+    'Last 90 Days': [
+      {name: 'Wire Fraud Anomaly', value: 43, color: '#8b5cf6'},
+      {name: 'Brute-Force Logins', value: 31, color: '#38bdf8'},
+      {name: 'Account Takeover', value: 17, color: '#f43f5e'},
+      {name: 'Token Replay', value: 9, color: '#f59e0b'},
+    ],
+  },
+  Healthcare: {
+    'Last 7 Days': [
+      {name: 'Unauthorized EHR Read', value: 48, color: '#34d399'},
+      {name: 'Bulk Report Export', value: 29, color: '#38bdf8'},
+      {name: 'Dormant Key Reuse', value: 15, color: '#8b5cf6'},
+      {name: 'FHIR Endpoint Probe', value: 8, color: '#f59e0b'},
+    ],
+    'Last 30 Days': HEALTHCARE_THREAT_TYPES,
+    'Last 90 Days': [
+      {name: 'Unauthorized EHR Read', value: 41, color: '#34d399'},
+      {name: 'Bulk Report Export', value: 34, color: '#38bdf8'},
+      {name: 'Dormant Key Reuse', value: 18, color: '#8b5cf6'},
+      {name: 'FHIR Endpoint Probe', value: 7, color: '#f59e0b'},
+    ],
+  },
+};
+
+export function getThreatTypesForDomains(
+  allowedDomains: SecurityDomain[],
+  dateRange = 'Last 30 Days',
+) {
+  const key: 'all' | SecurityDomain = allowedDomains.length === 3 ? 'all' : allowedDomains[0];
+  return THREAT_TYPES_BY_RANGE[key][dateRange] ?? THREAT_TYPES_BY_RANGE[key]['Last 30 Days'];
 }
 
 export function getDomainAnalyticsComparison(allowedDomains: SecurityDomain[]) {
@@ -677,7 +748,6 @@ export const DEFAULT_SETTINGS: UserSettingsState = {
     timezone: 'UTC+05:30 (IST)',
   },
   security: {
-    twoFactorEnabled: true,
     biometricPrompt: true,
     sessionTimeoutMinutes: 30,
     ipAllowlistEnabled: true,

@@ -1,12 +1,12 @@
 import {createContext, useCallback, useContext, useEffect, useMemo, useState} from 'react';
 import {ROLES} from '../data/mockData';
-import {cyberApi, getStoredToken, setStoredToken} from '../services/api';
-import type {
-  AuthUser,
-  MfaChallengeResponse,
-  SecurityDomain,
-  UserRole,
-} from '../types/cyber';
+import {
+  cyberApi,
+  getStoredToken,
+  isBackendUnavailableError,
+  setStoredToken,
+} from '../services/api';
+import type {AuthUser, SecurityDomain, UserRole} from '../types/cyber';
 
 const STORAGE_KEY = 'cybershield_auth_user';
 
@@ -16,25 +16,13 @@ interface AuthContextValue {
   isSuperAdmin: boolean;
   allowedDomains: SecurityDomain[];
   primaryDomain: SecurityDomain | null;
-  startLoginMfa: (params: {
-    email: string;
-    password: string;
-    role: UserRole;
-  }) => Promise<MfaChallengeResponse | {mfaRequired: false; user: AuthUser}>;
-  verifyMfaOtp: (params: {challengeId: string; otp: string}) => Promise<AuthUser>;
-  resendMfaOtp: (challengeId: string) => Promise<{
-    challengeId: string;
-    maskedEmail: string;
-    expiresInSeconds: number;
-    demoOtpPreview: string;
-    message: string;
-  }>;
-  startSignupMfa: (params: {
+  login: (params: {email: string; password: string; role: UserRole}) => Promise<AuthUser>;
+  signup: (params: {
     name: string;
     email: string;
     password: string;
     role: UserRole;
-  }) => Promise<MfaChallengeResponse>;
+  }) => Promise<AuthUser>;
   logout: () => Promise<void>;
   updateUserProfile: (updates: Partial<Pick<AuthUser, 'name' | 'email' | 'department'>>) => void;
   canAccessDomain: (domain: SecurityDomain) => boolean;
@@ -49,6 +37,27 @@ function makeInitials(name: string): string {
     return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
   }
   return name.slice(0, 2).toUpperCase() || 'CS';
+}
+
+const DEMO_TOKEN_PREFIX = 'demo-';
+
+function buildDemoUser(params: {email: string; role: UserRole; name?: string}): AuthUser {
+  const roleDef = ROLES[params.role];
+  const resolvedName = params.name?.trim() || roleDef.defaultName;
+  const resolvedEmail = params.email.trim().toLowerCase() || roleDef.defaultEmail;
+  const department =
+    params.role === 'super_admin'
+      ? 'Global SOC Command'
+      : `${roleDef.allowedDomains[0]} Cyber Defense`;
+  return {
+    id: `demo-${params.role}`,
+    name: resolvedName,
+    email: resolvedEmail,
+    role: params.role,
+    department,
+    avatarInitials: makeInitials(resolvedName),
+    lastLogin: new Date().toLocaleTimeString('en-US', {hour: '2-digit', minute: '2-digit'}),
+  };
 }
 
 function loadStoredUser(): AuthUser | null {
@@ -81,11 +90,14 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
     }
   }, []);
 
-  // Sync active token with backend on mount
+  // Sync active token with backend on mount (skip in frontend-only demo mode)
   useEffect(() => {
     const token = getStoredToken();
     if (!token) {
       if (user) persistUser(null);
+      return;
+    }
+    if (token.startsWith(DEMO_TOKEN_PREFIX)) {
       return;
     }
     cyberApi
@@ -93,50 +105,64 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
       .then(({user: freshUser}) => {
         persistUser(freshUser);
       })
-      .catch(() => {
+      .catch((err) => {
+        if (isBackendUnavailableError(err)) {
+          return;
+        }
         setStoredToken(null);
         persistUser(null);
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const startLoginMfa = useCallback(
+  const login = useCallback(
     async (params: {email: string; password: string; role: UserRole}) => {
-      const res = await cyberApi.loginStep1(params);
-      if ('mfaRequired' in res && res.mfaRequired === false && 'token' in res) {
-        setStoredToken(res.token);
-        persistUser(res.user);
-        return {mfaRequired: false as const, user: res.user};
+      try {
+        const {token, user: authedUser} = await cyberApi.login(params);
+        setStoredToken(token);
+        persistUser(authedUser);
+        return authedUser;
+      } catch (err) {
+        if (!isBackendUnavailableError(err)) {
+          throw err;
+        }
+        const demoUser = buildDemoUser({email: params.email, role: params.role});
+        setStoredToken(`${DEMO_TOKEN_PREFIX}${params.role}-${Date.now()}`);
+        persistUser(demoUser);
+        return demoUser;
       }
-      return res as MfaChallengeResponse;
     },
     [persistUser],
   );
 
-  const verifyMfaOtp = useCallback(
-    async (params: {challengeId: string; otp: string}) => {
-      const {token, user: authedUser} = await cyberApi.verifyOtp(params);
-      setStoredToken(token);
-      persistUser(authedUser);
-      return authedUser;
-    },
-    [persistUser],
-  );
-
-  const resendMfaOtp = useCallback(async (challengeId: string) => {
-    return cyberApi.resendOtp(challengeId);
-  }, []);
-
-  const startSignupMfa = useCallback(
+  const signup = useCallback(
     async (params: {name: string; email: string; password: string; role: UserRole}) => {
-      return cyberApi.signup(params);
+      try {
+        const {token, user: authedUser} = await cyberApi.signup(params);
+        setStoredToken(token);
+        persistUser(authedUser);
+        return authedUser;
+      } catch (err) {
+        if (!isBackendUnavailableError(err)) {
+          throw err;
+        }
+        const demoUser = buildDemoUser({
+          name: params.name,
+          email: params.email,
+          role: params.role,
+        });
+        setStoredToken(`${DEMO_TOKEN_PREFIX}${params.role}-${Date.now()}`);
+        persistUser(demoUser);
+        return demoUser;
+      }
     },
-    [],
+    [persistUser],
   );
 
   const logout = useCallback(async () => {
     try {
-      if (getStoredToken()) {
+      const token = getStoredToken();
+      if (token && !token.startsWith(DEMO_TOKEN_PREFIX)) {
         await cyberApi.logout();
       }
     } catch {
@@ -195,10 +221,8 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
       isSuperAdmin,
       allowedDomains,
       primaryDomain,
-      startLoginMfa,
-      verifyMfaOtp,
-      resendMfaOtp,
-      startSignupMfa,
+      login,
+      signup,
       logout,
       updateUserProfile,
       canAccessDomain,
@@ -209,10 +233,8 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
       isSuperAdmin,
       allowedDomains,
       primaryDomain,
-      startLoginMfa,
-      verifyMfaOtp,
-      resendMfaOtp,
-      startSignupMfa,
+      login,
+      signup,
       logout,
       updateUserProfile,
       canAccessDomain,

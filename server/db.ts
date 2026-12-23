@@ -31,18 +31,6 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   return crypto.timingSafeEqual(actualBuf, expectedBuf);
 }
 
-export function makeKeyHandle(role: UserRole, idSuffix?: string): string {
-  const prefix =
-    role === 'super_admin'
-      ? 'ADM'
-      : role === 'government_officer'
-        ? 'GOV'
-        : role === 'banking_analyst'
-          ? 'BNK'
-          : 'HLT';
-  return `CS-AUTH-${prefix}-${idSuffix ?? '2026'}`;
-}
-
 export function createDatabase(dbPath?: string): DatabaseSync {
   const targetPath =
     dbPath ?? process.env.CYBERSHIELD_DB_PATH ?? path.join(__dirname, 'cybershield.db');
@@ -63,27 +51,11 @@ export function createDatabase(dbPath?: string): DatabaseSync {
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL,
       department TEXT NOT NULL,
-      mfa_enabled INTEGER NOT NULL DEFAULT 1,
-      authenticator_name TEXT NOT NULL DEFAULT 'CyberShield Hardware / Passkey Authenticator',
-      key_handle TEXT NOT NULL DEFAULT 'CS-AUTH-2026',
-      security_pin_hash TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
 
     DROP TABLE IF EXISTS mfa_challenges;
-
-    CREATE TABLE IF NOT EXISTS authenticator_challenges (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      email TEXT NOT NULL,
-      role TEXT NOT NULL,
-      nonce TEXT NOT NULL,
-      key_handle TEXT NOT NULL,
-      expires_at INTEGER NOT NULL,
-      attempts INTEGER NOT NULL DEFAULT 0,
-      verified INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL
-    );
+    DROP TABLE IF EXISTS authenticator_challenges;
 
     CREATE TABLE IF NOT EXISTS sessions (
       token TEXT PRIMARY KEY,
@@ -200,57 +172,19 @@ export function createDatabase(dbPath?: string): DatabaseSync {
     );
   `);
 
-  migrateUsersTable(db);
   seedDatabase(db);
   return db;
-}
-
-function migrateUsersTable(db: DatabaseSync): void {
-  const cols = db.prepare('PRAGMA table_info(users)').all() as Array<{name: string}>;
-  const existingNames = new Set(cols.map((c) => c.name));
-  const defaultPinHash = hashPassword('2026');
-
-  if (!existingNames.has('authenticator_name')) {
-    db.exec(
-      "ALTER TABLE users ADD COLUMN authenticator_name TEXT NOT NULL DEFAULT 'CyberShield Passkey Authenticator'",
-    );
-  }
-  if (!existingNames.has('key_handle')) {
-    db.exec("ALTER TABLE users ADD COLUMN key_handle TEXT NOT NULL DEFAULT 'CS-AUTH-2026'");
-  }
-  if (!existingNames.has('security_pin_hash')) {
-    db.exec("ALTER TABLE users ADD COLUMN security_pin_hash TEXT NOT NULL DEFAULT ''");
-  }
-
-  // Ensure any pre-existing seeded users without a security_pin_hash get the default pin hash
-  const rows = db
-    .prepare('SELECT id, role, key_handle, security_pin_hash FROM users')
-    .all() as Array<{id: string; role: UserRole; key_handle: string; security_pin_hash: string}>;
-
-  for (const row of rows) {
-    if (!row.security_pin_hash) {
-      db.prepare('UPDATE users SET security_pin_hash = ?, key_handle = ? WHERE id = ?').run(
-        defaultPinHash,
-        makeKeyHandle(row.role),
-        row.id,
-      );
-    }
-  }
 }
 
 function seedDatabase(db: DatabaseSync): void {
   const userCount = (db.prepare('SELECT COUNT(*) as c FROM users').get() as {c: number}).c;
   if (userCount === 0) {
     const insertUser = db.prepare(`
-      INSERT INTO users (
-        id, name, email, password_hash, role, department, mfa_enabled,
-        authenticator_name, key_handle, security_pin_hash, created_at
-      )
-      VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+      INSERT INTO users (id, name, email, password_hash, role, department, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
     `);
     const now = new Date().toISOString();
     const defaultPassHash = hashPassword('CyberShield@2026');
-    const defaultPinHash = hashPassword('2026');
 
     (Object.keys(ROLES) as UserRole[]).forEach((roleKey) => {
       const roleDef = ROLES[roleKey];
@@ -265,9 +199,6 @@ function seedDatabase(db: DatabaseSync): void {
         defaultPassHash,
         roleKey,
         dept,
-        `${roleDef.shortLabel} Passkey / Security Key`,
-        makeKeyHandle(roleKey),
-        defaultPinHash,
         now,
       );
     });

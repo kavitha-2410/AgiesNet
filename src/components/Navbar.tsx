@@ -5,12 +5,15 @@ import {
   ChevronDown,
   LogOut,
   Menu,
+  Moon,
   Settings,
   Shield,
+  Sun,
   UserCheck,
 } from 'lucide-react';
 import {ROLES} from '../data/mockData';
 import {useAuth} from '../hooks/useAuth';
+import {useTheme} from '../hooks/useTheme';
 import type {SecurityAlert} from '../types/cyber';
 import {SeverityBadge} from './AlertBadges';
 
@@ -21,6 +24,7 @@ interface NavbarProps {
 
 export default function Navbar({onOpenMobileMenu, recentAlerts}: NavbarProps) {
   const {user, logout} = useAuth();
+  const {isDark, toggleTheme} = useTheme();
   const navigate = useNavigate();
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -75,6 +79,27 @@ export default function Navbar({onOpenMobileMenu, recentAlerts}: NavbarProps) {
       </div>
 
       <div className="flex items-center gap-3">
+        {/* Global Dark / Light Mode toggle */}
+        <button
+          type="button"
+          onClick={toggleTheme}
+          aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+          title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+          className="theme-toggle-btn flex h-10 items-center gap-2 rounded-xl border border-blue-400/25 bg-[#0c1633] px-3 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-400/50 hover:text-white"
+        >
+          {isDark ? (
+            <>
+              <Sun className="h-4 w-4 text-amber-300" />
+              <span className="hidden sm:inline">Light</span>
+            </>
+          ) : (
+            <>
+              <Moon className="h-4 w-4 text-indigo-500" />
+              <span className="hidden sm:inline">Dark</span>
+            </>
+          )}
+        </button>
+
         {/* Notifications dropdown */}
         <div ref={notifRef} className="relative">
           <button

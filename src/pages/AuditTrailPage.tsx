@@ -12,9 +12,11 @@ import {PageHeader} from '../components/DashboardCards';
 import Dropdown from '../components/Dropdown';
 import ModalDialog from '../components/ModalDialog';
 import DataTable, {type TableColumn} from '../components/Tables';
+import {appendDemoAuditLog, loadDemoAuditLogs} from '../data/demoData';
+import {ROLES} from '../data/mockData';
 import {useAuth} from '../hooks/useAuth';
 import {useToast} from '../hooks/useToast';
-import {cyberApi} from '../services/api';
+import {cyberApi, isBackendUnavailableError} from '../services/api';
 import type {AuditCategory, AuditLogEntry} from '../types/cyber';
 import {downloadCsvReport, downloadTextReportAsPdfPreview} from '../utils/exportUtils';
 
@@ -28,16 +30,59 @@ const CATEGORY_PILLS: Array<{id: 'All' | AuditCategory; label: string}> = [
 ];
 
 export default function AuditTrailPage() {
-  const {isSuperAdmin, allowedDomains, primaryDomain} = useAuth();
+  const {user, isSuperAdmin, allowedDomains, primaryDomain} = useAuth();
   const {showToast} = useToast();
 
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [isDemoMode, setIsDemoMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'All' | AuditCategory>('All');
   const [outcomeFilter, setOutcomeFilter] = useState('All');
   const [domainFilter, setDomainFilter] = useState('All');
   const [selectedLog, setSelectedLog] = useState<AuditLogEntry | null>(null);
+
+  const filterDemoLogs = useCallback(
+    (source: AuditLogEntry[]) => {
+      const q = searchQuery.trim().toLowerCase();
+      return source.filter((entry) => {
+        if (!isSuperAdmin && entry.domain !== 'System' && !allowedDomains.includes(entry.domain)) {
+          return false;
+        }
+        if (!isSuperAdmin && entry.domain === 'System') {
+          return false;
+        }
+        if (isSuperAdmin && domainFilter !== 'All' && entry.domain !== domainFilter) {
+          return false;
+        }
+        if (categoryFilter !== 'All' && (entry.category ?? 'SECURITY_ACTION') !== categoryFilter) {
+          return false;
+        }
+        if (outcomeFilter !== 'All' && entry.outcome !== outcomeFilter) {
+          return false;
+        }
+        if (q) {
+          const hay = [
+            entry.id,
+            entry.user,
+            entry.userName ?? '',
+            entry.role,
+            entry.domain,
+            entry.category ?? '',
+            entry.action,
+            entry.resource ?? '',
+            entry.ipAddress,
+            entry.details ?? '',
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    },
+    [searchQuery, categoryFilter, outcomeFilter, domainFilter, isSuperAdmin, allowedDomains],
+  );
 
   const loadLogs = useCallback(async () => {
     setLoading(true);
@@ -48,27 +93,68 @@ export default function AuditTrailPage() {
         outcome: outcomeFilter,
         domain: isSuperAdmin ? domainFilter : 'All',
       });
+      setIsDemoMode(false);
       setLogs(data.logs);
     } catch (err) {
-      showToast(
-        'Audit Sync Error',
-        err instanceof Error ? err.message : 'Unable to fetch audit trail.',
-        'warning',
-      );
+      if (isBackendUnavailableError(err)) {
+        setIsDemoMode(true);
+        setLogs(filterDemoLogs(loadDemoAuditLogs()));
+      } else {
+        setIsDemoMode(true);
+        setLogs(filterDemoLogs(loadDemoAuditLogs()));
+      }
     } finally {
       setLoading(false);
     }
-  }, [searchQuery, categoryFilter, outcomeFilter, domainFilter, isSuperAdmin, showToast]);
+  }, [searchQuery, categoryFilter, outcomeFilter, domainFilter, isSuperAdmin, filterDemoLogs]);
 
   useEffect(() => {
     loadLogs();
   }, [loadLogs]);
 
+  const recordExportEvent = async (action: string, resource: string) => {
+    const scopeDomain = isSuperAdmin ? 'System' : allowedDomains[0];
+    if (isDemoMode) {
+      appendDemoAuditLog({
+        user: user?.email ?? 'demo@cybershield.ai',
+        userName: user?.name ?? 'Demo Operator',
+        role: user ? ROLES[user.role].label : 'Super Admin',
+        domain: scopeDomain,
+        category: 'DOWNLOAD',
+        action,
+        resource,
+        outcome: 'Success',
+      });
+      return;
+    }
+    await cyberApi
+      .recordAuditEvent({
+        category: 'DOWNLOAD',
+        action,
+        resource,
+        domain: scopeDomain,
+        outcome: 'Success',
+      })
+      .catch(() => {
+        appendDemoAuditLog({
+          user: user?.email ?? 'demo@cybershield.ai',
+          userName: user?.name ?? 'Demo Operator',
+          role: user ? ROLES[user.role].label : 'Super Admin',
+          domain: scopeDomain,
+          category: 'DOWNLOAD',
+          action,
+          resource,
+          outcome: 'Success',
+        });
+      });
+  };
+
   const handleExportCsv = async () => {
+    const exportRows = logs.length > 0 ? logs : filterDemoLogs(loadDemoAuditLogs());
     downloadCsvReport(
       `cybershield-audit-trail-${isSuperAdmin ? 'all' : primaryDomain?.toLowerCase()}`,
       ['ID', 'Timestamp', 'User', 'Role', 'Domain', 'Category', 'Action', 'Resource', 'Outcome', 'IP'],
-      logs.map((l) => [
+      exportRows.map((l) => [
         l.id,
         l.timestamp,
         l.user,
@@ -81,37 +167,28 @@ export default function AuditTrailPage() {
         l.ipAddress,
       ]),
     );
-    await cyberApi
-      .recordAuditEvent({
-        category: 'DOWNLOAD',
-        action: `Exported Audit Trail CSV (${logs.length} records)`,
-        resource: 'Audit Trail Archive',
-        domain: isSuperAdmin ? 'System' : allowedDomains[0],
-        outcome: 'Success',
-      })
-      .catch(() => undefined);
-    showToast('Audit CSV Exported', `Downloaded ${logs.length} audit trail records.`, 'success');
+    await recordExportEvent(
+      `Exported Audit Trail CSV (${exportRows.length} records)`,
+      'Audit Trail Archive',
+    );
+    showToast('Audit CSV Exported', `Downloaded ${exportRows.length} audit trail records.`, 'success');
     loadLogs();
   };
 
   const handleExportPdf = async () => {
+    const exportRows = logs.length > 0 ? logs : filterDemoLogs(loadDemoAuditLogs());
     downloadTextReportAsPdfPreview(
       `Audit-Trail-${isSuperAdmin ? 'All-Domains' : primaryDomain}`,
       'Current Filtered History',
       [],
-      logs,
+      exportRows,
       isSuperAdmin ? 'All 3 Domains + System' : `${primaryDomain} Scope Only`,
     );
-    await cyberApi
-      .recordAuditEvent({
-        category: 'DOWNLOAD',
-        action: `Exported Audit Trail PDF (${logs.length} records)`,
-        resource: 'Audit Compliance Report',
-        domain: isSuperAdmin ? 'System' : allowedDomains[0],
-        outcome: 'Success',
-      })
-      .catch(() => undefined);
-    showToast('Audit PDF Generated', 'Downloaded compliance audit report.', 'success');
+    await recordExportEvent(
+      `Exported Audit Trail PDF (${exportRows.length} records)`,
+      'Audit Compliance Report',
+    );
+    showToast('Audit PDF Generated', `Downloaded PDF report with ${exportRows.length} records.`, 'success');
     loadLogs();
   };
 
@@ -196,6 +273,11 @@ export default function AuditTrailPage() {
         iconAccent="from-indigo-500/25 to-cyan-500/25 border-indigo-400/35 text-cyan-300"
         actions={
           <div className="flex flex-wrap items-center gap-2.5">
+            {isDemoMode && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200">
+                Demo History Data
+              </span>
+            )}
             {!isSuperAdmin && primaryDomain && (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/35 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200">
                 <ShieldCheck className="h-3.5 w-3.5" />

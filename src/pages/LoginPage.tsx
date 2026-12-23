@@ -1,20 +1,11 @@
-import {useEffect, useState} from 'react';
+import {useState} from 'react';
 import {Link, useNavigate} from 'react-router-dom';
-import {
-  ArrowLeft,
-  Eye,
-  EyeOff,
-  KeyRound,
-  Lock,
-  Mail,
-  RefreshCw,
-  ShieldCheck,
-} from 'lucide-react';
+import {Eye, EyeOff, Lock, Mail, ShieldCheck} from 'lucide-react';
 import {ROLES} from '../data/mockData';
 import {useAuth} from '../hooks/useAuth';
 import {useToast} from '../hooks/useToast';
 import AuthLayout from '../layouts/AuthLayout';
-import type {MfaChallengeResponse, UserRole} from '../types/cyber';
+import type {UserRole} from '../types/cyber';
 
 const ROLE_ORDER: UserRole[] = [
   'super_admin',
@@ -24,7 +15,7 @@ const ROLE_ORDER: UserRole[] = [
 ];
 
 export default function LoginPage() {
-  const {startLoginMfa, verifyMfaOtp, resendMfaOtp} = useAuth();
+  const {login} = useAuth();
   const {showToast} = useToast();
   const navigate = useNavigate();
 
@@ -35,20 +26,6 @@ export default function LoginPage() {
   const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-
-  // MFA Second-Step State
-  const [mfaChallenge, setMfaChallenge] = useState<MfaChallengeResponse | null>(null);
-  const [otpInput, setOtpInput] = useState('');
-  const [countdown, setCountdown] = useState(300);
-
-  useEffect(() => {
-    if (!mfaChallenge) return;
-    setCountdown(mfaChallenge.expiresInSeconds);
-    const timer = window.setInterval(() => {
-      setCountdown((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [mfaChallenge]);
 
   const handleRoleSelect = (role: UserRole) => {
     setSelectedRole(role);
@@ -66,25 +43,13 @@ export default function LoginPage() {
     setSubmitting(true);
 
     try {
-      const res = await startLoginMfa({email, password, role: selectedRole});
-      if ('mfaRequired' in res && res.mfaRequired === false && 'user' in res) {
-        showToast(
-          `Welcome back, ${res.user.name}`,
-          `Signed in as ${ROLES[res.user.role].label}`,
-          'success',
-        );
-        navigate(ROLES[res.user.role].defaultRoute);
-        return;
-      }
-
-      const challenge = res as MfaChallengeResponse;
-      setMfaChallenge(challenge);
-      setOtpInput('');
+      const authedUser = await login({email, password, role: selectedRole});
       showToast(
-        'MFA Verification Required',
-        `6-digit OTP issued for ${challenge.maskedEmail}`,
-        'info',
+        `Welcome back, ${authedUser.name}`,
+        `Signed in as ${ROLES[authedUser.role].label}`,
+        'success',
       );
+      navigate(ROLES[authedUser.role].defaultRoute);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed.');
     } finally {
@@ -92,78 +57,22 @@ export default function LoginPage() {
     }
   };
 
-  const handleOtpSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!mfaChallenge) return;
-    if (otpInput.trim().length !== 6) {
-      setError('Please enter the 6-digit verification code.');
-      return;
-    }
-    setError(null);
-    setSubmitting(true);
-
-    try {
-      const authedUser = await verifyMfaOtp({
-        challengeId: mfaChallenge.challengeId,
-        otp: otpInput.trim(),
-      });
-      showToast(
-        `MFA Verified — Welcome, ${authedUser.name}`,
-        `Authenticated as ${ROLES[authedUser.role].label}`,
-        'success',
-      );
-      navigate(ROLES[authedUser.role].defaultRoute);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Invalid OTP code.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleResendOtp = async () => {
-    if (!mfaChallenge) return;
-    setError(null);
-    try {
-      const refreshed = await resendMfaOtp(mfaChallenge.challengeId);
-      setMfaChallenge((prev) =>
-        prev
-          ? {
-              ...prev,
-              demoOtpPreview: refreshed.demoOtpPreview,
-              expiresInSeconds: refreshed.expiresInSeconds,
-            }
-          : null,
-      );
-      setCountdown(refreshed.expiresInSeconds);
-      showToast('New OTP Sent', 'A fresh 6-digit verification code has been generated.', 'info');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to resend OTP.');
-    }
-  };
-
   const handleGoogleMockLogin = async () => {
     setError(null);
     setSubmitting(true);
     try {
-      const res = await startLoginMfa({email, password, role: selectedRole});
-      if ('mfaRequired' in res && res.mfaRequired === false && 'user' in res) {
-        navigate(ROLES[res.user.role].defaultRoute);
-        return;
-      }
-      setMfaChallenge(res as MfaChallengeResponse);
-      setOtpInput('');
-      showToast('SSO Step 1 Verified', 'Complete MFA OTP verification to finish login.', 'info');
+      const authedUser = await login({email, password, role: selectedRole});
+      showToast(
+        `Welcome back, ${authedUser.name}`,
+        `Signed in as ${ROLES[authedUser.role].label}`,
+        'success',
+      );
+      navigate(ROLES[authedUser.role].defaultRoute);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'SSO initiation failed.');
+      setError(err instanceof Error ? err.message : 'SSO sign-in failed.');
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const formatTimer = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${m}:${String(s).padStart(2, '0')}`;
   };
 
   return (
@@ -171,14 +80,12 @@ export default function LoginPage() {
       title="CyberShield AI"
       subtitle="AI-Based Multi-Domain Cyber Threat Detection & Intelligent Security Monitoring"
     >
-      {!mfaChallenge ? (
-        <>
-          <div className="text-center">
-            <h2 className="font-display text-2xl font-bold text-white">Welcome Back!</h2>
-            <p className="mt-1 text-sm text-slate-400">
-              Select your security role and sign in with MFA
-            </p>
-          </div>
+      <div className="text-center">
+        <h2 className="font-display text-2xl font-bold text-white">Welcome Back!</h2>
+        <p className="mt-1 text-sm text-slate-400">
+          Select your security role and sign in to your dashboard
+        </p>
+      </div>
 
           {/* Four Selectable Roles */}
           <div className="mt-5">
@@ -275,7 +182,7 @@ export default function LoginPage() {
                 onClick={() =>
                   showToast(
                     'Demo Credentials',
-                    'Default password is CyberShield@2026 followed by 6-digit MFA OTP.',
+                    'Default password is CyberShield@2026.',
                     'info',
                   )
                 }
@@ -290,7 +197,7 @@ export default function LoginPage() {
               disabled={submitting}
               className="btn-cyan-cyber w-full rounded-xl py-2.5 text-sm font-semibold text-white transition-all disabled:opacity-60"
             >
-              {submitting ? 'Verifying Credentials...' : 'Continue to MFA Verification'}
+              {submitting ? 'Signing In...' : 'Sign In'}
             </button>
           </form>
 
@@ -312,119 +219,15 @@ export default function LoginPage() {
             Login with Google
           </button>
 
-          <p className="mt-5 text-center text-xs text-slate-400">
-            Don&apos;t have an account?{' '}
-            <Link to="/signup" className="font-semibold text-cyan-400 hover:text-cyan-300">
-              Create Account
-            </Link>
-          </p>
-        </>
-      ) : (
-        /* Step 2: MFA OTP Verification */
-        <div className="animate-page-enter">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => {
-                setMfaChallenge(null);
-                setError(null);
-              }}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Back
-            </button>
-            <span className="rounded-full border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-cyan-200">
-              Step 2 of 2 • MFA
-            </span>
-          </div>
-
-          <div className="mt-4 flex flex-col items-center text-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-cyan-400/35 bg-cyan-500/15 text-cyan-300 shadow-[0_0_24px_rgba(34,211,238,0.25)]">
-              <KeyRound className="h-7 w-7" />
-            </div>
-            <h2 className="mt-3 font-display text-2xl font-bold text-white">
-              Two-Factor Verification
-            </h2>
-            <p className="mt-1 text-xs text-slate-300">
-              Enter the 6-digit OTP issued for{' '}
-              <span className="font-semibold text-cyan-300">{mfaChallenge.maskedEmail}</span> (
-              {ROLES[mfaChallenge.role].label})
-            </p>
-          </div>
-
-          {/* Demo OTP Delivery Preview Banner so evaluators can test real backend validation */}
-          <div className="mt-4 rounded-xl border border-amber-400/35 bg-amber-500/10 p-3 text-center">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-200">
-              Simulated Authenticator / SMS Code (Demo)
-            </p>
-            <div className="mt-1 flex items-center justify-center gap-3">
-              <span className="font-mono text-xl font-bold tracking-[0.28em] text-white">
-                {mfaChallenge.demoOtpPreview}
-              </span>
-              <button
-                type="button"
-                onClick={() => setOtpInput(mfaChallenge.demoOtpPreview)}
-                className="rounded-lg border border-amber-300/40 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30"
-              >
-                Auto-fill
-              </button>
-            </div>
-          </div>
-
-          <form onSubmit={handleOtpSubmit} className="mt-5 space-y-4">
-            {error && (
-              <div className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-200">
-                {error}
-              </div>
-            )}
-
-            <div>
-              <label htmlFor="mfa-otp" className="mb-1.5 block text-xs font-medium text-slate-300">
-                6-Digit Verification Code
-              </label>
-              <input
-                id="mfa-otp"
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                value={otpInput}
-                onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                placeholder="000000"
-                className="w-full rounded-xl border border-cyan-400/35 bg-[#08122b] py-3 text-center font-mono text-2xl font-bold tracking-[0.4em] text-white placeholder-slate-600 focus:border-cyan-400 focus:outline-none"
-              />
-            </div>
-
-            <div className="flex items-center justify-between text-xs text-slate-400">
-              <span>
-                Expires in:{' '}
-                <span className="font-mono font-semibold text-cyan-300">
-                  {formatTimer(countdown)}
-                </span>
-              </span>
-              <button
-                type="button"
-                onClick={handleResendOtp}
-                className="inline-flex items-center gap-1 font-semibold text-cyan-400 hover:text-cyan-300"
-              >
-                <RefreshCw className="h-3 w-3" />
-                Resend OTP
-              </button>
-            </div>
-
-            <button
-              type="submit"
-              disabled={submitting || otpInput.length !== 6}
-              className="btn-primary-cyber w-full rounded-xl py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {submitting ? 'Validating OTP...' : 'Verify OTP & Sign In'}
-            </button>
-          </form>
-        </div>
-      )}
+      <p className="mt-5 text-center text-xs text-slate-400">
+        Don&apos;t have an account?{' '}
+        <Link to="/signup" className="font-semibold text-cyan-400 hover:text-cyan-300">
+          Create Account
+        </Link>
+      </p>
 
       <p className="mt-4 text-center text-[11px] tracking-wide text-slate-500">
-        MFA Protected • Role-Isolated • Secure
+        Role-Isolated • Encrypted • Secure
       </p>
     </AuthLayout>
   );

@@ -1,5 +1,6 @@
-import {HeartPulse, Landmark, ShieldCheck} from 'lucide-react';
+import {HeartPulse, Landmark, Moon, ShieldCheck, Sun} from 'lucide-react';
 import {CyberShieldLogo} from '../components/CyberIllustrations';
+import {useTheme} from '../hooks/useTheme';
 
 interface AuthLayoutProps {
   title: string;
@@ -14,8 +15,30 @@ export default function AuthLayout({
   showDomains = true,
   children,
 }: AuthLayoutProps) {
+  const {isDark, toggleTheme} = useTheme();
   return (
     <div className="bg-navy-canvas relative flex min-h-screen items-center justify-center overflow-hidden px-4 py-10 sm:px-8">
+      {/* Top-right Dark / Light Mode toggle */}
+      <button
+        type="button"
+        onClick={toggleTheme}
+        aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+        title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+        className="theme-toggle-btn fixed right-4 top-4 z-20 inline-flex items-center gap-2 rounded-xl border border-blue-400/25 bg-[#0c1633]/90 px-3.5 py-2 text-xs font-semibold text-slate-200 shadow-lg backdrop-blur-md transition-colors hover:border-cyan-400/50 hover:text-white sm:right-6 sm:top-6"
+      >
+        {isDark ? (
+          <>
+            <Sun className="h-4 w-4 text-amber-300" />
+            <span>Light Mode</span>
+          </>
+        ) : (
+          <>
+            <Moon className="h-4 w-4 text-indigo-500" />
+            <span>Dark Mode</span>
+          </>
+        )}
+      </button>
+
       {/* Ambient glowing cyber network waves */}
       <div
         aria-hidden="true"
